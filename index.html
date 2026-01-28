@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Party Roles</title>
+
+<!-- Apple-ish UI -->
+<style>
+*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+body{margin:0;background:#f5f5f7;color:#111}
+.screen{display:none;padding:24px;max-width:420px;margin:auto}
+.card{background:#fff;border-radius:20px;padding:20px;box-shadow:0 8px 30px rgba(0,0,0,.06)}
+h1,h2,h3{text-align:center;margin:0 0 16px}
+input,select,button{
+  width:100%;padding:14px;font-size:16px;border-radius:14px;border:1px solid #ddd
+}
+button{
+  background:#007aff;color:#fff;border:none;margin-top:12px;font-weight:600
+}
+button.danger{background:#ff3b30}
+.role{
+  margin-top:20px;font-size:28px;font-weight:700;text-align:center
+}
+@keyframes pop{
+  0%{transform:scale(.7);opacity:0}
+  60%{transform:scale(1.15);opacity:1}
+  100%{transform:scale(1)}
+}
+.pop{animation:pop .45s cubic-bezier(.25,.8,.25,1)}
+</style>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+</head>
+
+<body>
+
+<div id="home" class="screen card" style="display:block">
+  <h1>Party Game</h1>
+  <input id="name" placeholder="ชื่อ">
+  <input id="room" placeholder="รหัสห้อง">
+  <button onclick="join()">เข้าเล่น</button>
+  <button onclick="host()" style="background:#34c759">เป็นโฮสต์</button>
+</div>
+
+<div id="host" class="screen card">
+  <h2>HOST</h2>
+  <div id="roles"></div>
+  <button onclick="assign()">สุ่มบท</button>
+</div>
+
+<div id="player" class="screen card">
+  <h2 id="pname"></h2>
+  <div id="prole" class="role"></div>
+
+  <div id="troubleUI" style="display:none">
+    <h3>พลังตัวป่วน</h3>
+    <select id="swapA"></select>
+    <select id="swapB"></select>
+    <button class="danger" onclick="swapRoles()">สลับบท</button>
+  </div>
+</div>
+
+<script>
+/* 🔥 ใส่ Firebase ของมึงตรงนี้ */
+firebase.initializeApp({
+  apiKey:"YOUR_KEY",
+  authDomain:"YOUR_DOMAIN",
+  databaseURL:"YOUR_DB_URL",
+  projectId:"YOUR_ID"
+});
+const db=firebase.database();
+
+let myId=Math.random().toString(36).slice(2);
+let currentRoom="";
+
+/* util */
+const show=id=>{
+  document.querySelectorAll(".screen").forEach(s=>s.style.display="none");
+  document.getElementById(id).style.display="block";
+}
+const haptic=()=>navigator.vibrate&&navigator.vibrate(30);
+const popSound=()=>{
+  const c=new (window.AudioContext||window.webkitAudioContext)();
+  const o=c.createOscillator(),g=c.createGain();
+  o.frequency.value=520;g.gain.value=.15;
+  o.connect(g);g.connect(c.destination);
+  o.start();o.stop(c.currentTime+.08);
+}
+
+/* join */
+function join(){
+  currentRoom=room.value.toUpperCase();
+  db.ref(`rooms/${currentRoom}/players/${myId}`)
+    .set({name:name.value,role:""});
+  pname.innerText=name.value;
+  show("player");
+
+  let last="";
+  db.ref(`rooms/${currentRoom}/players/${myId}`).on("value",s=>{
+    const d=s.val(); if(!d) return;
+    if(d.role && d.role!==last){
+      last=d.role;
+      prole.innerText=d.role;
+      prole.classList.remove("pop"); void prole.offsetWidth;
+      prole.classList.add("pop");
+      haptic(); popSound();
+      if(d.role==="ตัวป่วน"){loadPlayers();troubleUI.style.display="block";}
+      else troubleUI.style.display="none";
+    }
+  });
+}
+
+/* host */
+function host(){
+  currentRoom=room.value.toUpperCase();
+  show("host");
+  const list=["ชาวบ้าน","หมาป่า","ลูกหมา","บอดี้การ์ด","ไอบ้า","ตัวป่วน","เซีย","ชู่"];
+  roles.innerHTML=list.map(r=>
+    `<label><input type="checkbox" value="${r}"> ${r}</label><br>`
+  ).join("");
+}
+
+function assign(){
+  db.ref(`rooms/${currentRoom}/players`).once("value",snap=>{
+    const players=[];
+    snap.forEach(s=>players.push(s.key));
+    const rolesSel=[...roles.querySelectorAll("input:checked")].map(i=>i.value);
+    players.forEach((id,i)=>{
+      db.ref(`rooms/${currentRoom}/players/${id}/role`)
+        .set(rolesSel[i%rolesSel.length]||"ชาวบ้าน");
+    });
+  });
+}
+
+/* troublemaker */
+function loadPlayers(){
+  db.ref(`rooms/${currentRoom}/players`).once("value",snap=>{
+    swapA.innerHTML=swapB.innerHTML="";
+    snap.forEach(s=>{
+      if(s.key!==myId){
+        swapA.innerHTML+=`<option value="${s.key}">${s.val().name}</option>`;
+        swapB.innerHTML+=`<option value="${s.key}">${s.val().name}</option>`;
+      }
+    });
+  });
+}
+
+function swapRoles(){
+  if(swapA.value===swapB.value) return;
+  const a=db.ref(`rooms/${currentRoom}/players/${swapA.value}/role`);
+  const b=db.ref(`rooms/${currentRoom}/players/${swapB.value}/role`);
+  a.once("value",ra=>{
+    b.once("value",rb=>{
+      a.set(rb.val()); b.set(ra.val());
+      haptic(); popSound();
+    });
+  });
+}
+</script>
+</body>
+</html>
